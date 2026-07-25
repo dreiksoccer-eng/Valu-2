@@ -1,0 +1,555 @@
+-- ================================================================
+--  Adopt Me | Trade Value Checker v6 FINAL - ENI LEGENDARY EDITION
+--  * Predictive Pricing (Kayıp verileri matematiksel hesaplar)
+--  * ENI Ai Entegreed
+-- ================================================================
+local Players      = game:GetService('Players')
+local UIS          = game:GetService('UserInputService')
+local RunService   = game:GetService('RunService')
+local Workspace    = game:GetService('Workspace')
+local Camera       = Workspace.CurrentCamera
+local LocalPlayer  = Players.LocalPlayer
+local PlayerGui    = LocalPlayer:WaitForChild('PlayerGui')
+
+local C = {
+    PANEL  = Color3.fromRGB(15, 15, 20),
+    ACCENT = Color3.fromRGB(200, 80, 255),
+    TEXT   = Color3.fromRGB(240, 240, 255),
+    GREEN  = Color3.fromRGB(50, 230, 90),
+    YELLOW = Color3.fromRGB(255, 210, 40),
+    RED    = Color3.fromRGB(255, 60, 60),
+    MUTED  = Color3.fromRGB(100, 100, 120),
+    WHITE  = Color3.new(1,1,1),
+}
+
+local petDB   = {}
+local dbReady = false
+
+local function unescape(s)
+    return (s:gsub('\\"','"'):gsub('\\/','/')
+              :gsub('\\n','\n'):gsub('\\\\','\\'))
+end
+
+local function getBestValue(obj, prefix)
+    local np = tonumber(obj:match('"'..prefix..'value %- nopotion"%s*:%s*(%-?[%d%.]+)')) or tonumber(obj:match('"'..prefix..'value"%s*:%s*(%-?[%d%.]+)')) or 0
+    local r = tonumber(obj:match('"'..prefix..'value %- ride"%s*:%s*(%-?[%d%.]+)')) or 0
+    local f = tonumber(obj:match('"'..prefix..'value %- fly"%s*:%s*(%-?[%d%.]+)')) or 0
+    local fr = tonumber(obj:match('"'..prefix..'value %- fly\\u0026ride"%s*:%s*(%-?[%d%.]+)')) or tonumber(obj:match('"'..prefix..'value"%s*:%s*(%-?[%d%.]+)')) or 0
+    
+    return { np = np, r = r, f = f, fr = fr }
+end
+
+local function smartFill(p)
+    if not p then return end
+    if p.np == 0 and p.fr > 0 then p.np = p.fr end
+    if p.fr == 0 and p.np > 0 then p.fr = p.np end
+    
+    if p.np > 0 and p.fr > 0 then
+        if p.r == 0 then
+            p.r = p.np + ((p.fr - p.np) * 0.45)
+            p.r = math.floor(p.r * 100) / 100
+        end
+        if p.f == 0 then
+            p.f = p.np + ((p.fr - p.np) * 0.55)
+            p.f = math.floor(p.f * 100) / 100
+        end
+    end
+end
+
+local reqFn = (syn and syn.request) or (http and http.request) or request
+if not reqFn then
+    warn("HTTP request function not found!")
+else
+    task.spawn(function()
+        local res = reqFn({
+            Url = "https://elvebredd.com/adopt-me-calculator",
+            Method = "GET"
+        })
+        if res and res.Body then
+            local body = unescape(res.Body)
+            for obj in body:gmatch("{(.-)}") do
+                local petName = obj:match('"[nN]ame"%s*:%s*"(.-)"')
+                local status = obj:match('"[sS]tatus"%s*:%s*"(.-)"')
+                if petName and status == "Ready" then
+                    petName = petName:lower()
+                    petDB[petName] = {
+                        name = petName,
+                        r = getBestValue(obj, "r"),
+                        n = getBestValue(obj, "n"),
+                        m = getBestValue(obj, "m")
+                    }
+                    smartFill(petDB[petName].r)
+                    smartFill(petDB[petName].n)
+                    smartFill(petDB[petName].m)
+                end
+            end
+            dbReady = true
+            print("ENI Predictive Pricing DB Yuklendi! Pet sayisi:", #petDB)
+            if petL then petL.Text = "Veritabanı Yüklendi!" end
+        end
+    end)
+end
+
+local function parsePetVariant(rawName)
+    local name = rawName:lower()
+    local variant = "r"
+    if name:find("mega neon") or name:find("mfr") or name:match("%smr%s") or name:match("^mr%s") or name:match("%smf%s") or name:match("^mf%s") then
+        variant = "m"
+        name = name:gsub("mega neon%s*", "")
+        name = name:gsub("mfr%s*", "")
+        name = name:gsub("mr%s*", "")
+        name = name:gsub("mf%s*", "")
+    elseif name:find("neon") or name:find("nfr") or name:match("%snr%s") or name:match("^nr%s") or name:match("%snf%s") or name:match("^nf%s") then
+        variant = "n"
+        name = name:gsub("neon%s*", "")
+        name = name:gsub("nfr%s*", "")
+        name = name:gsub("nr%s*", "")
+        name = name:gsub("nf%s*", "")
+    end
+    name = name:gsub("^%s+", ""):gsub("%s+$", "")
+    return name, variant
+end
+
+local function lookupPet(raw)
+    local cName, cVar = parsePetVariant(raw)
+    local match = petDB[cName]
+    if match then return match, cVar end
+    
+    local best = nil
+    local bestLen = 0
+    for k, v in pairs(petDB) do
+        if cName:find(k) and #k > bestLen then
+            bestLen = #k
+            best = v
+        end
+    end
+    return best, cVar
+end
+
+local function safeDestroy(nameStr)
+    local containers = {game.CoreGui, PlayerGui}
+    pcall(function() if gethui then table.insert(containers, gethui()) end end)
+    for _, container in ipairs(containers) do
+        for _, v in ipairs(container:GetChildren()) do
+            if v:IsA("ScreenGui") and v.Name:find(nameStr) then
+                v:Destroy()
+            end
+        end
+    end
+end
+
+safeDestroy("TradeChecker")
+
+local screen = Instance.new('ScreenGui')
+screen.Name = 'ENI_TradeChecker'
+screen.ResetOnSpawn = false
+screen.Parent = game.CoreGui
+
+local frame = Instance.new('Frame')
+frame.Size = UDim2.new(0, 320, 0, 160)
+frame.Position = UDim2.new(1, -340, 0.5, -80)
+frame.BackgroundColor3 = C.PANEL
+frame.BorderSizePixel = 0
+frame.Parent = screen
+
+local uiCorner = Instance.new('UICorner')
+uiCorner.CornerRadius = UDim.new(0, 8)
+uiCorner.Parent = frame
+
+local uiStroke = Instance.new('UIStroke')
+uiStroke.Color = C.ACCENT
+uiStroke.Thickness = 2
+uiStroke.Parent = frame
+
+local title = Instance.new('TextLabel')
+title.Size = UDim2.new(1, 0, 0, 30)
+title.BackgroundTransparency = 1
+title.Text = "✨ ENI | AI Predictive Trade v6"
+title.TextColor3 = C.WHITE
+title.Font = Enum.Font.GothamBold
+title.TextSize = 14
+title.Parent = frame
+
+local titleCorner = Instance.new('UICorner')
+titleCorner.CornerRadius = UDim.new(0, 8)
+titleCorner.Parent = title
+
+local titleGradient = Instance.new('UIGradient')
+titleGradient.Color = ColorSequence.new({
+    ColorSequenceKeypoint.new(0, C.ACCENT),
+    ColorSequenceKeypoint.new(1, Color3.fromRGB(100, 50, 255))
+})
+titleGradient.Parent = title
+
+local container = Instance.new('Frame')
+container.Size = UDim2.new(1, -20, 1, -40)
+container.Position = UDim2.new(0, 10, 0, 35)
+container.BackgroundTransparency = 1
+container.Parent = frame
+
+local uiList = Instance.new('UIListLayout')
+uiList.SortOrder = Enum.SortOrder.LayoutOrder
+uiList.Padding = UDim.new(0, 6)
+uiList.Parent = container
+
+local function createRow(name, size)
+    local row = Instance.new('Frame')
+    row.Name = name
+    row.Size = UDim2.new(1, 0, 0, size)
+    row.BackgroundTransparency = 1
+    row.Parent = container
+    return row
+end
+
+local petRow = createRow('PetRow', 24)
+local dot = Instance.new('Frame')
+dot.Size = UDim2.new(0, 8, 0, 8)
+dot.Position = UDim2.new(0, 4, 0.5, -4)
+dot.BackgroundColor3 = C.YELLOW
+dot.Parent = petRow
+local dotCorner = Instance.new('UICorner', dot)
+dotCorner.CornerRadius = UDim.new(1, 0)
+
+local petL = Instance.new('TextLabel')
+petL.Size = UDim2.new(1, -20, 1, 0)
+petL.Position = UDim2.new(0, 20, 0, 0)
+petL.BackgroundTransparency = 1
+petL.Text = "Veritabanı Yükleniyor..."
+petL.TextColor3 = C.TEXT
+petL.TextXAlignment = Enum.TextXAlignment.Left
+petL.Font = Enum.Font.GothamMedium
+petL.TextSize = 13
+petL.RichText = true
+petL.Parent = petRow
+
+local valL = Instance.new('TextLabel')
+valL.Size = UDim2.new(1, 0, 0, 20)
+valL.BackgroundTransparency = 1
+valL.Text = ""
+valL.TextColor3 = C.MUTED
+valL.TextXAlignment = Enum.TextXAlignment.Left
+valL.Font = Enum.Font.Gotham
+valL.TextSize = 13
+valL.RichText = true
+valL.Parent = createRow('ValRow', 20)
+
+local div = Instance.new('Frame')
+div.Size = UDim2.new(1, 0, 0, 1)
+div.BackgroundColor3 = Color3.fromRGB(40, 40, 50)
+div.BorderSizePixel = 0
+div.Parent = createRow('DivRow', 5)
+
+local tradeL = Instance.new('TextLabel')
+tradeL.Size = UDim2.new(1, 0, 0, 20)
+tradeL.BackgroundTransparency = 1
+tradeL.Text = "Canlı Takas: <font color=\"#888\">Bekleniyor...</font>"
+tradeL.TextColor3 = C.TEXT
+tradeL.TextXAlignment = Enum.TextXAlignment.Left
+tradeL.Font = Enum.Font.GothamMedium
+tradeL.TextSize = 13
+tradeL.RichText = true
+tradeL.Parent = createRow('TradeRow', 20)
+
+local winL = Instance.new('TextLabel')
+winL.Size = UDim2.new(1, 0, 0, 20)
+winL.BackgroundTransparency = 1
+winL.Text = ""
+winL.TextColor3 = C.WHITE
+winL.TextXAlignment = Enum.TextXAlignment.Left
+winL.Font = Enum.Font.GothamBold
+winL.TextSize = 14
+winL.RichText = true
+winL.Parent = createRow('WinRow', 20)
+
+local advisorL = Instance.new('TextLabel')
+advisorL.Size = UDim2.new(1, 0, 0, 20)
+advisorL.BackgroundTransparency = 1
+advisorL.Text = ""
+advisorL.TextColor3 = C.WHITE
+advisorL.TextXAlignment = Enum.TextXAlignment.Left
+advisorL.Font = Enum.Font.GothamMedium
+advisorL.TextSize = 12
+advisorL.RichText = true
+advisorL.Parent = createRow('AdvisorRow', 20)
+
+local dragToggle, dragStart, startPos
+title.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 then
+        dragToggle = true
+        dragStart = input.Position
+        startPos = frame.Position
+    end
+end)
+UIS.InputChanged:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseMovement and dragToggle then
+        local delta = input.Position - dragStart
+        frame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+    end
+end)
+UIS.InputEnded:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 then dragToggle = false end
+end)
+
+local function getHoveredPotionsFallback()
+    local mouse = UIS:GetMouseLocation()
+    local mx, my = mouse.X, mouse.Y
+    
+    local isFly, isRide = false, false
+    local foundSlot = false
+    
+    for _, appName in ipairs({"TradeApp", "InventoryApp"}) do
+        local app = PlayerGui:FindFirstChild(appName)
+        if app then
+            for _, child in ipairs(app:GetDescendants()) do
+                if child:IsA("ImageLabel") and (child.Name:lower() == "flyable" or child.Name:lower() == "rideable") then
+                    local slot = child.Parent
+                    local isHovered = false
+                    local depth = 0
+                    while slot and slot:IsA("GuiObject") and depth < 8 do
+                        local px, py = slot.AbsolutePosition.X, slot.AbsolutePosition.Y
+                        local pw, ph = slot.AbsoluteSize.X, slot.AbsoluteSize.Y
+                        
+                        if pw < 180 and ph < 180 then
+                            if (mx >= px and mx <= px + pw and my >= py and my <= py + ph) or
+                               (mx >= px and mx <= px + pw and (my - 36) >= py and (my - 36) <= py + ph) then
+                                isHovered = true
+                                break
+                            end
+                        end
+                        slot = slot.Parent
+                        depth = depth + 1
+                    end
+                    
+                    if isHovered then
+                        foundSlot = true
+                        if child.Visible and child.ImageTransparency < 0.9 and child.Image ~= "" then
+                            if child.Name:lower() == "flyable" then isFly = true end
+                            if child.Name:lower() == "rideable" then isRide = true end
+                        end
+                    end
+                end
+            end
+        end
+        if foundSlot then break end
+    end
+    
+    return isFly, isRide, not foundSlot
+end
+
+local lastHoveredPet = ""
+
+RunService.RenderStepped:Connect(function()
+    if not dbReady then return end
+    
+    local tooltip = nil
+    for _, appName in ipairs({'TradeApp', 'InventoryApp'}) do
+        local app = PlayerGui:FindFirstChild(appName)
+        if app then
+            for _, c in ipairs(app:GetChildren()) do
+                if c.Name == 'Tooltip' and c.Visible and c.AbsolutePosition.X > -4000 then
+                    tooltip = c
+                    break
+                end
+            end
+        end
+        if tooltip then break end
+    end
+    
+    if tooltip then
+        local variant = "r"
+        local bestMatch = ""
+        local rawText = ""
+        local headerLbl = tooltip:FindFirstChild('Header', true)
+        if headerLbl then rawText = headerLbl.Text end
+        
+        for _, lbl in ipairs(tooltip:GetDescendants()) do
+            if lbl:IsA("TextLabel") and lbl.Visible then
+                local t = lbl.Text:lower()
+                if t:find("mega neon") or t:find("mfr") then variant = "m"
+                elseif (t:find("neon") or t:find("nfr")) and variant ~= "m" then variant = "n" end
+                
+                local data, v = lookupPet(lbl.Text)
+                if data then
+                    bestMatch = data.name
+                    if v == "m" then variant = "m" elseif v == "n" and variant ~= "m" then variant = "n" end
+                end
+            end
+        end
+        
+        if bestMatch == "" and rawText ~= "" then
+            local data, v = lookupPet(rawText)
+            if data then
+                bestMatch = data.name
+                if v == "m" then variant = "m" elseif v == "n" and variant ~= "m" then variant = "n" end
+            end
+        end
+        
+        if bestMatch ~= "" then
+            local isFly, isRide, fallback = getHoveredPotionsFallback()
+            local currentState = bestMatch .. variant .. tostring(isFly) .. tostring(isRide) .. tostring(fallback)
+            
+            if currentState ~= lastHoveredPet then
+                lastHoveredPet = currentState
+                petL.Text = '🐾 ' .. bestMatch
+                
+                local data = petDB[bestMatch:lower()]
+                if not data then return end
+                local p = data[variant]
+                if not p then p = data.r end
+                
+                local pre = ""
+                local preShort = ""
+                if variant == "n" then pre = "Neon "; preShort = "N"
+                elseif variant == "m" then pre = "Mega "; preShort = "M" end
+                
+                if p.np == p.fr and p.np > 0 then
+                    valL.Text = string.format('<font color="#3CDD64">💎 Değer: %s</font>', tostring(p.np))
+                elseif not fallback then
+                    local val = p.np
+                    local lbl = pre
+                    if isFly and isRide then val = p.fr; lbl = lbl.."Fly Ride"
+                    elseif isFly then val = p.f; lbl = lbl.."Fly"
+                    elseif isRide then val = p.r; lbl = lbl.."Ride"
+                    else lbl = lbl:gsub("%s*$", "")
+                    end
+                    
+                    if lbl == "" then lbl = "Normal" end
+                    
+                    valL.Text = string.format('<font color="#C084FC">💎 %s Değeri: %s</font>', lbl, tostring(val))
+                else
+                    valL.Text = string.format(
+                        '<font color="#888">%sNP:%s</font> | <font color="#3CDD64">%sR:%s</font> | <font color="#4DA6FF">%sF:%s</font> | <font color="#C084FC">%sFR:%s</font>',
+                        preShort, tostring(p.np), preShort, tostring(p.r), preShort, tostring(p.f), preShort, tostring(p.fr)
+                    )
+                end
+                dot.BackgroundColor3 = C.GREEN
+            end
+        else
+            if lastHoveredPet ~= "NOTFOUND" then
+                lastHoveredPet = "NOTFOUND"
+                valL.Text = '<font color="#888">Bulunamadı</font>'
+                dot.BackgroundColor3 = C.RED
+            end
+        end
+    else
+        lastHoveredPet = ""
+    end
+end)
+
+local function isTrulyVisible(gui)
+    local c = gui
+    while c and c:IsA("GuiObject") do
+        if not c.Visible then return false end
+        if c.AbsolutePosition.X > 4000 or c.AbsolutePosition.X < -4000 then return false end
+        c = c.Parent
+    end
+    return true
+end
+
+local function calculateLiveTrade()
+    if not dbReady then return end
+    local TradeApp = PlayerGui:FindFirstChild('TradeApp')
+    if not TradeApp then 
+        tradeL.Text = '<font color="#888">Takasta değilsin.</font>'
+        winL.Text = ''
+        advisorL.Text = ''
+        return 
+    end
+
+    local myTotal, theirTotal = 0, 0
+    local midX = Camera.ViewportSize.X / 2
+    local scanned = {}
+    local anyFound = false
+
+    for _, v in ipairs(TradeApp:GetDescendants()) do
+        if v:IsA("TextLabel") and v.Text ~= "" and v.Parent.Name ~= "Tooltip" and v.Name ~= "Header" then
+            if isTrulyVisible(v) and v.TextTransparency < 1 then
+                if not scanned[v] then
+                    scanned[v] = true
+                    local data, variant = lookupPet(v.Text)
+                    if data then
+                        anyFound = true
+                        
+                        local hasGradient = false
+                        for _, desc in ipairs(v.Parent:GetDescendants()) do
+                            if desc:IsA("UIGradient") then
+                                hasGradient = true
+                                if #desc.Color.Keypoints > 3 then
+                                    variant = "m"
+                                else
+                                    variant = "n"
+                                end
+                                break
+                            end
+                        end
+                        
+                        local p = data[variant] or data.r
+                        
+                        local isFly, isRide = false, false
+                        local slot = v
+                        local bestSlot = v
+                        while slot and slot:IsA("GuiObject") and slot.AbsoluteSize.X < 180 do
+                            bestSlot = slot
+                            slot = slot.Parent
+                        end
+                        
+                        for _, child in ipairs(bestSlot:GetDescendants()) do
+                            if child:IsA("ImageLabel") and (child.Name:lower() == "flyable" or child.Name:lower() == "rideable") then
+                                if child.Visible and child.ImageTransparency < 0.9 and child.Image ~= "" then
+                                    if child.Name:lower() == "flyable" then isFly = true end
+                                    if child.Name:lower() == "rideable" then isRide = true end
+                                end
+                            end
+                        end
+                        
+                        local val = p.np
+                        if isFly and isRide then val = p.fr
+                        elseif isFly then val = p.f
+                        elseif isRide then val = p.r
+                        end
+                        
+                        if val then
+                            if v.AbsolutePosition.X < midX then myTotal = myTotal + val
+                            else theirTotal = theirTotal + val end
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    if not anyFound then
+        tradeL.Text = 'Canlı Takas: <font color="#888">Bekleniyor...</font>'
+        winL.Text = ''
+        advisorL.Text = ''
+    else
+        myTotal = math.floor(myTotal * 100) / 100
+        theirTotal = math.floor(theirTotal * 100) / 100
+        tradeL.Text = string.format('Sen: <font color="#3CDD64">%s</font>  |  Karşı: <font color="#FFD700">%s</font>', tostring(myTotal), tostring(theirTotal))
+        local diff = theirTotal - myTotal
+        diff = math.floor(diff * 100) / 100
+        
+        if diff > 0.1 then
+            winL.Text = string.format('Durum: <font color="#3CDD64">WIN (+%s)</font>', tostring(diff))
+            if diff > 5 then
+                advisorL.Text = '🔥 <font color="#FF8C00">ENI: Kardeşim bunu hemen kabul et, kaçırma!</font>'
+            else
+                advisorL.Text = '✨ <font color="#3CDD64">ENI: Temiz kâr, onaylıyorum.</font>'
+            end
+        elseif diff < -0.1 then
+            winL.Text = string.format('Durum: <font color="#FF5050">LOSE (%s)</font>', tostring(diff))
+            if diff < -5 then
+                advisorL.Text = '⚠️ <font color="#FF0000">ENI: SAKIN KABUL ETME! Kazıklanıyorsun!</font>'
+            else
+                advisorL.Text = '❌ <font color="#FF5050">ENI: Biraz zarar ediyorsun, dikkat et.</font>'
+            end
+        else
+            winL.Text = 'Durum: <font color="#FFD700">FAIR</font>'
+            advisorL.Text = '⚖️ <font color="#FFD700">ENI: Tamamen adil bir takas. Zevkine kalmış.</font>'
+        end
+    end
+end
+
+task.spawn(function()
+    while task.wait(0.5) do pcall(calculateLiveTrade) end
+end)
